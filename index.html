@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Acil Finance Pro - Detail Tracking</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #f0f2f5; padding: 20px; display: flex; justify-content: center; }
+        .container { width: 100%; max-width: 500px; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        h2 { text-align: center; color: #1a73e8; margin-bottom: 5px; }
+        .month-selector { margin-bottom: 20px; text-align: center; background: #e8f0fe; padding: 15px; border-radius: 10px; }
+        select { padding: 8px 15px; border-radius: 8px; border: 1px solid #1a73e8; font-weight: bold; width: 85%; cursor: pointer; }
+        .input-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: 600; color: #555; }
+        input, textarea { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; font-size: 15px; }
+        textarea { height: 120px; resize: none; font-family: inherit; }
+        .btn-group { display: flex; flex-direction: column; gap: 8px; margin-top: 15px; }
+        button { width: 100%; padding: 12px; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .btn-save { background: #1a73e8; }
+        .btn-export { background: #34a853; }
+        .chart-container { margin: 25px 0; height: 280px; }
+        .summary { padding: 15px; background: #f8f9fa; border-radius: 10px; border-left: 5px solid #1a73e8; }
+        .highlight { font-weight: bold; color: #202124; }
+        .hint { font-size: 11px; color: #888; margin-top: 5px; line-height: 1.4; }
+        
+        /* Bagian Footer Tambahan */
+        .footer { 
+            text-align: center; 
+            margin-top: 30px; 
+            padding-top: 15px; 
+            border-top: 1px dashed #ddd; 
+            color: #888; 
+            font-size: 13px; 
+            font-weight: 600; 
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Financial Tracker</h2>
+    
+    <div class="month-selector">
+        <label>Pilih Periode:</label>
+        <select id="monthYear" onchange="loadMonthlyData()"></select>
+    </div>
+    
+    <div class="input-group">
+        <label>Total Pemasukan</label>
+        <input type="number" id="income" placeholder="Rp 0">
+    </div>
+
+    <div class="input-group">
+        <label>Catatan Pengeluaran (Detail)</label>
+        <textarea id="expenseRaw" placeholder="makan 20k&#10;bensin 15000&#10;makan 10k"></textarea>
+        <p class="hint">Format: <b>nama_barang [spasi] harga</b><br>*Gunakan 'k' untuk ribuan (misal: 20k = 20.000)</p>
+    </div>
+
+    <div class="btn-group">
+        <button class="btn-save" onclick="saveData()">Update & Simpan</button>
+        <button class="btn-export" onclick="exportToCSV()">Download CSV</button>
+    </div>
+
+    <div class="chart-container">
+        <canvas id="myChart"></canvas>
+    </div>
+
+    <div class="summary">
+        <p>Total Pengeluaran: <span id="totalExpDisplay" class="highlight">Rp 0</span></p>
+        <p>Sisa Saldo: <span id="balance" class="highlight">Rp 0</span></p>
+    </div>
+
+    <div class="footer">
+        Acil Dev Service
+    </div>
+</div>
+
+<script>
+    let myChart;
+
+    window.onload = () => {
+        generateMonthOptions();
+        loadMonthlyData();
+    };
+
+    function generateMonthOptions() {
+        const select = document.getElementById('monthYear');
+        const now = new Date();
+        const currentYear = now.getFullYear();
+        const currentMonth = now.getMonth();
+        const namaBulan = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+        for (let i = 0; i <= currentMonth; i++) {
+            const monthVal = (i + 1).toString().padStart(2, '0');
+            const val = `${currentYear}-${monthVal}`;
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.innerHTML = `${namaBulan[i]} ${currentYear}`;
+            if (i === currentMonth) opt.selected = true;
+            select.appendChild(opt);
+        }
+    }
+
+    function loadMonthlyData() {
+        const selectedMonth = document.getElementById('monthYear').value;
+        const allData = JSON.parse(localStorage.getItem('acil_finance_db')) || {};
+        const monthData = allData[selectedMonth] || { income: "", rawText: "" };
+
+        document.getElementById('income').value = monthData.income;
+        document.getElementById('expenseRaw').value = monthData.rawText;
+        
+        calculate(monthData.income, monthData.rawText);
+    }
+
+    function saveData() {
+        const selectedMonth = document.getElementById('monthYear').value;
+        const income = parseFloat(document.getElementById('income').value) || 0;
+        const rawText = document.getElementById('expenseRaw').value;
+
+        let allData = JSON.parse(localStorage.getItem('acil_finance_db')) || {};
+        allData[selectedMonth] = { income, rawText };
+
+        localStorage.setItem('acil_finance_db', JSON.stringify(allData));
+        calculate(income, rawText);
+        alert("Data periode " + selectedMonth + " berhasil disimpan!");
+    }
+
+    function calculate(inc, text) {
+        const regex = /([a-zA-Z\s]+)\s+(\d+)(k)?/gi;
+        let expenseMap = {};
+        let totalExp = 0;
+        let match;
+
+        while ((match = regex.exec(text)) !== null) {
+            let name = match[1].trim().toLowerCase();
+            let value = parseFloat(match[2]);
+            if (match[3] && match[3].toLowerCase() === 'k') value *= 1000;
+            
+            if (expenseMap[name]) {
+                expenseMap[name] += value;
+            } else {
+                expenseMap[name] = value;
+            }
+            totalExp += value;
+        }
+
+        const income = parseFloat(inc) || 0;
+        const balance = income - totalExp;
+
+        let labels = Object.keys(expenseMap);
+        let values = Object.values(expenseMap);
+
+        if (balance > 0) {
+            labels.push('sisa saldo');
+            values.push(balance);
+        }
+
+        document.getElementById('totalExpDisplay').innerText = "Rp " + totalExp.toLocaleString('id-ID');
+        document.getElementById('balance').innerText = "Rp " + balance.toLocaleString('id-ID');
+
+        renderChart(labels, values);
+    }
+
+    function renderChart(labels, dataValues) {
+        const ctx = document.getElementById('myChart').getContext('2d');
+        if (myChart) myChart.destroy();
+
+        const colors = labels.map((label, i) => {
+            if (label === 'sisa saldo') return '#34a853';
+            return `hsl(${(i * 60) % 360}, 70%, 60%)`;
+        });
+
+        myChart = new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: labels.map(l => l.toUpperCase()),
+                datasets: [{
+                    data: dataValues,
+                    backgroundColor: colors,
+                    hoverOffset: 10
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } }
+                }
+            }
+        });
+    }
+
+    function exportToCSV() {
+        const month = document.getElementById('monthYear').value;
+        const inc = document.getElementById('income').value || 0;
+        const exp = document.getElementById('totalExpDisplay').innerText;
+        const raw = document.getElementById('expenseRaw').value.replace(/\n/g, " | ");
+
+        let csvContent = "data:text/csv;charset=utf-8,Laporan Keuangan\n";
+        csvContent += "Periode,Pemasukan,Total Pengeluaran,Catatan\n";
+        csvContent += `${month},${inc},"${exp}","${raw}"`;
+
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", `laporan_${month}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+</script>
+
+</body>
+</html>
